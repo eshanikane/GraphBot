@@ -1,4 +1,5 @@
 import os
+import argparse
 import pickle
 import numpy as np
 import pandas as pd
@@ -19,12 +20,17 @@ from src.visualizer import (
 )
 
 def main():
+    parser = argparse.ArgumentParser(description='GraphBot botnet detection pipeline')
+    parser.add_argument('--dataset-path', default=os.environ.get('CTU13_DATASET_PATH', './CTU-13-Dataset'),
+                        help='Folder containing CTU-13 scenario folders 1..13 (default: ./CTU-13-Dataset or $CTU13_DATASET_PATH)')
+    args = parser.parse_args()
+
     print("==================================================")
     print("          GraphBot Botnet Detection Pipeline      ")
     print("==================================================")
     
     # 1. Define Paths
-    dataset_path = '/Users/eshanikane/Downloads/CTU-13-Dataset'
+    dataset_path = args.dataset_path
     results_dir = './results/'
     figures_dir = os.path.join(results_dir, 'figures')
     cache_path = os.path.join(results_dir, 'feature_cache.pkl')

@@ -39,12 +39,12 @@ PyTorch Geometric may need extra install steps for your platform. See its [insta
 
 The CTU-13 dataset (about 2 GB) is **not** included in this repo. Download it from the [Stratosphere Lab](https://www.stratosphereips.org/datasets-ctu13) and extract it so that each scenario sits in its own numbered folder (`1/` to `13/`) containing a `.binetflow` file.
 
-Then set `dataset_path` in `main.py`. It currently points to a local path and needs changing for your machine.
+Pass its location with `--dataset-path` (or set the `CTU13_DATASET_PATH` environment variable). The default is `./CTU-13-Dataset`.
 
 ## Usage
 
 ```bash
-python main.py                        # full pipeline: features, LOSO, BotChase comparison, figures
+python main.py --dataset-path /path/to/CTU-13-Dataset   # full pipeline: features, LOSO, BotChase comparison, figures
 python generate_all_comm_graphs.py    # needs results/feature_cache.pkl from a previous run
 ```
 
