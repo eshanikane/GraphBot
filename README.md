@@ -66,3 +66,13 @@ On the Scenario 9 BotChase comparison (`results/botchase_comparison.csv`), GCN r
 The GNNs recover almost all bots but at low precision. Bots are extremely rare, so the classical models are highly accurate yet miss most of them.
 
 Figures are in [`results/figures/`](results/figures).
+
+## Notes on the reports
+
+The papers in this repo (`graphbot.pdf`, `graphbot (1).pdf`, `botnet_report.docx`) were written at different stages. The numbers above come from the code and CSVs in this repo.
+
+- **Model settings:** the code uses Random Forest with 200 trees (class-balanced), XGBoost with 200 estimators, and 2-layer GCN/GraphSAGE models with 64 hidden units trained for 100 epochs at learning rate 0.01. The draft paper lists different settings (300 trees, 128 hidden units, 200 epochs).
+- **Draft paper claims:** its results tables are still placeholders (`XX.XX`). It states that GNNs outperform classical models on nearly every metric, keep a low false-positive rate and maintain high precision. The CSVs support only part of this:
+  - GNNs have much higher recall and ROC AUC. GraphSAGE has the best ROC AUC (0.979) and the highest F1 (0.158).
+  - Precision is low (about 0.10) and F1 varies widely between scenarios, so the false-positive rate is not low. Random Forest and XGBoost have higher raw accuracy.
+- **Older report:** `botnet_report.docx` covers an earlier Random Forest/XGBoost-only mini-project on a 500-row sample, so its figures (F1 about 0.9) don't apply to the full LOSO evaluation.
