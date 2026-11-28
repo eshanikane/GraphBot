@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import networkx as nx
 
-CACHE_PATH = './results/feature_cache.pkl'
+CACHE_PATH = './results/feature_cache_v2.pkl'
 OUTPUT_PREFIX = './results/figures/all_comm_graphs'
 
 BOT_COLOR    = '#E84040'

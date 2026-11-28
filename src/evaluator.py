@@ -11,7 +11,7 @@ from src.data_loader import get_binetflow_files, load_scenario_data
 from src.graph_builder import build_scenario_graph
 from src.feature_extractor import extract_node_features
 from src.classical_models import get_random_forest_model, get_xgboost_model
-from src.gnn_models import prepare_pyg_data, train_and_evaluate_gnn
+from src.gnn_models import prepare_pyg_graph, train_and_evaluate_gnn_loso
 
 def safe_roc_auc(y_true, y_prob):
     """
@@ -85,12 +85,33 @@ def load_and_cache_all_scenarios(dataset_path, cache_path):
             
     return cache
 
+_EDGE_CACHE = {}
+
+def run_gnn_fold(cache, test_scenario, model_type, epochs=100):
+    """
+    Cross-scenario GNN evaluation: train on every scenario except `test_scenario`,
+    test on all nodes of the held-out scenario graph (same protocol as RF/XGBoost).
+    Features are MinMax-scaled with a scaler fitted on the training scenarios only.
+    """
+    train_ids = [s for s in sorted(cache) if s != test_scenario]
+    scaler = MinMaxScaler().fit(np.vstack([cache[s]['norm'].values for s in train_ids]))
+
+    def make(s):
+        g = prepare_pyg_graph(cache[s]['graph'], cache[s]['norm'], cache[s]['labels'], scaler,
+                              edge_index=_EDGE_CACHE.get(s))
+        _EDGE_CACHE.setdefault(s, g.edge_index)
+        return g
+
+    train_graphs = [make(s) for s in train_ids]
+    test_graph = make(test_scenario)
+    return train_and_evaluate_gnn_loso(model_type, train_graphs, test_graph, epochs=epochs)
+
 def run_loso_evaluation(cache, results_dir):
     """
     Runs Leave-One-Scenario-Out evaluation.
     For each test scenario:
       - Train classical models on the other 12 scenarios combined.
-      - Train GNNs on an 80/20 node split within the test scenario graph.
+      - Train GNNs on the graphs of the other 12 scenarios and test on the held-out graph.
     """
     os.makedirs(results_dir, exist_ok=True)
     raw_results = []
@@ -103,7 +124,7 @@ def run_loso_evaluation(cache, results_dir):
     
     for test_idx, test_scenario in enumerate(scenarios):
         print(f"\n==================================================")
-        print(f"LOSO Fold: Test Scenario {test_scenario} (Fold {test_idx + 1}/13)")
+        print(f"LOSO Fold: Test Scenario {test_scenario} (Fold {test_idx + 1}/{len(scenarios)})")
         print(f"==================================================")
         
         # 1. Prepare Test Data
@@ -176,41 +197,17 @@ def run_loso_evaluation(cache, results_dir):
         raw_results.append({'Scenario': test_scenario, 'Model': 'XGBoost', **xgb_metrics})
         vis_data[test_scenario]['preds']['XGBoost'] = (y_test_np, xgb_probs, xgb_preds)
         
-        # 3. Train and Evaluate GNNs (GCN and GraphSAGE)
-        # Perform 80/20 train/test split within the test scenario graph
-        num_nodes = G_test.number_of_nodes()
-        indices = np.arange(num_nodes)
-        
-        # Stratify split if we have enough samples of each class
-        classes, counts = np.unique(y_test_np, return_counts=True)
-        if len(classes) > 1 and all(c >= 2 for c in counts):
-            train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42, stratify=y_test_np)
-        else:
-            train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42)
-            
-        train_mask = np.zeros(num_nodes, dtype=bool)
-        test_mask = np.zeros(num_nodes, dtype=bool)
-        train_mask[train_idx] = True
-        test_mask[test_idx] = True
-        
-        # Prepare PyG Data
-        pyg_data = prepare_pyg_data(G_test, X_test_norm, y_test, train_mask, test_mask)
-        
-        # --- GCN ---
+        # 3. Train and Evaluate GNNs (GCN and GraphSAGE) with the SAME protocol:
+        #    train on the other 12 scenario graphs, test on the held-out scenario graph.
         print("Training GCN...")
-        y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t, gcn_embs = train_and_evaluate_gnn(
-            'gcn', pyg_data, epochs=100
-        )
+        y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t, gcn_embs = run_gnn_fold(cache, test_scenario, 'gcn')
         gcn_metrics = calculate_metrics(y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t)
         raw_results.append({'Scenario': test_scenario, 'Model': 'GCN', **gcn_metrics})
         vis_data[test_scenario]['preds']['GCN'] = (y_true_gcn, y_prob_gcn, y_pred_gcn)
         vis_data[test_scenario]['gcn_embeddings'] = gcn_embs
         
-        # --- GraphSAGE ---
         print("Training GraphSAGE...")
-        y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t, sage_embs = train_and_evaluate_gnn(
-            'sage', pyg_data, epochs=100
-        )
+        y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t, sage_embs = run_gnn_fold(cache, test_scenario, 'sage')
         sage_metrics = calculate_metrics(y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t)
         raw_results.append({'Scenario': test_scenario, 'Model': 'GraphSAGE', **sage_metrics})
         vis_data[test_scenario]['preds']['GraphSAGE'] = (y_true_sage, y_prob_sage, y_pred_sage)
@@ -251,8 +248,7 @@ def run_botchase_comparison(cache, results_dir):
     Runs BotChase comparison:
     - Train classical models on Scenarios 1-8, 10-13.
     - Test on Scenario 9.
-    For GNNs:
-      - Evaluate on Scenario 9's 80/20 train/test split (consistent with the transductive setup).
+    For GNNs: same split (train on the other scenario graphs, test on Scenario 9).
     """
     os.makedirs(results_dir, exist_ok=True)
     raw_results = []
@@ -315,35 +311,14 @@ def run_botchase_comparison(cache, results_dir):
     xgb_metrics = calculate_metrics(y_test_np, xgb_probs, xgb_preds, xgb_train_time, xgb_inf_time)
     raw_results.append({'Model': 'XGBoost', **xgb_metrics})
     
-    # --- GNNs (GCN and GraphSAGE on Scenario 9 transductive split) ---
-    G_test = test_data['graph']
-    num_nodes = G_test.number_of_nodes()
-    indices = np.arange(num_nodes)
-    
-    classes, counts = np.unique(y_test_np, return_counts=True)
-    if len(classes) > 1 and all(c >= 2 for c in counts):
-        train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42, stratify=y_test_np)
-    else:
-        train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42)
-        
-    train_mask = np.zeros(num_nodes, dtype=bool)
-    test_mask = np.zeros(num_nodes, dtype=bool)
-    train_mask[train_idx] = True
-    test_mask[test_idx] = True
-    
-    pyg_data = prepare_pyg_data(G_test, X_test_norm, y_test, train_mask, test_mask)
-    
+    # --- GNNs: trained on scenarios 1-8, 10-13, tested on the whole Scenario 9 graph ---
     print("BotChase GCN...")
-    y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t, _ = train_and_evaluate_gnn(
-        'gcn', pyg_data, epochs=100
-    )
+    y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t, _ = run_gnn_fold(cache, test_scenario, 'gcn')
     gcn_metrics = calculate_metrics(y_true_gcn, y_prob_gcn, y_pred_gcn, gcn_train_t, gcn_inf_t)
     raw_results.append({'Model': 'GCN', **gcn_metrics})
     
     print("BotChase GraphSAGE...")
-    y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t, _ = train_and_evaluate_gnn(
-        'sage', pyg_data, epochs=100
-    )
+    y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t, _ = run_gnn_fold(cache, test_scenario, 'sage')
     sage_metrics = calculate_metrics(y_true_sage, y_prob_sage, y_pred_sage, sage_train_t, sage_inf_t)
     raw_results.append({'Model': 'GraphSAGE', **sage_metrics})
     

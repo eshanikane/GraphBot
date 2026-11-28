@@ -5,12 +5,12 @@ A pipeline that detects botnet hosts in the [CTU-13](https://www.stratosphereips
 ## How it works
 
 1. **Ingest:** load each scenario's `.binetflow` file (`src/data_loader.py`).
-2. **Build graphs:** hosts become nodes and flows become weighted directed edges (`src/graph_builder.py`).
+2. **Build graphs:** hosts become nodes and flows become weighted directed edges (`src/graph_builder.py`). A host is labelled a bot only if it is the infected endpoint (source of a `From-Botnet` flow or destination of a `To-Botnet` flow), not every host a bot talked to.
 3. **Extract features:** per-node graph features such as degree, centrality and spectral measures (`src/feature_extractor.py`).
 4. **Train and evaluate** (`src/evaluator.py`):
    - Classical models: Random Forest and XGBoost (`src/classical_models.py`)
    - GNNs: GCN and GraphSAGE, built with PyTorch Geometric (`src/gnn_models.py`)
-   - **Leave-One-Scenario-Out (LOSO)** cross-validation over the 13 scenarios
+   - **Leave-One-Scenario-Out (LOSO)** cross-validation over the 13 scenarios. All four models use the same protocol: train on the other 12 scenarios, test on every host of the held-out one
    - A **BotChase comparison** on Scenario 9
 5. **Visualize:** communication graphs, feature importance, confusion matrices, ROC/PR curves, t-SNE and a LOSO heatmap (`src/visualizer.py`).
 
@@ -19,6 +19,7 @@ A pipeline that detects botnet hosts in the [CTU-13](https://www.stratosphereips
 ```
 main.py                      # runs the full pipeline
 generate_all_comm_graphs.py  # 13-panel communication graph figure
+relabel_cache.py             # migrates an old feature cache to the corrected labels
 src/                         # data loading, graphs, features, models, evaluation, plots
 results/                     # LOSO and BotChase CSVs, figures/
 *.pdf, *.docx                # reference paper, reports, slides
@@ -44,34 +45,20 @@ Pass its location with `--dataset-path` (or set the `CTU13_DATASET_PATH` environ
 
 ```bash
 python main.py --dataset-path /path/to/CTU-13-Dataset   # full pipeline: features, LOSO, BotChase comparison, figures
-python generate_all_comm_graphs.py    # needs results/feature_cache.pkl from a previous run
+python generate_all_comm_graphs.py    # needs results/feature_cache_v2.pkl from a previous run
 ```
 
-The first run extracts features and caches them to `results/feature_cache.pkl`. Later runs reuse the cache.
+The first run extracts features and caches them to `results/feature_cache_v2.pkl`. Later runs reuse the cache.
 
 ## Results
 
-Mean ± std across the 13 LOSO folds (from `results/loso_summary.csv`):
+**The CSVs and figures currently in `results/` were produced before two fixes and are out of date:**
 
-| Model | F1 | Recall | ROC AUC |
-|---|---|---|---|
-| Random Forest | 0.027 ± 0.045 | 0.015 ± 0.026 | 0.761 ± 0.266 |
-| XGBoost | 0.127 ± 0.244 | 0.200 ± 0.334 | 0.795 ± 0.242 |
-| GCN | 0.137 ± 0.229 | 0.917 ± 0.272 | 0.870 ± 0.226 |
-| GraphSAGE | 0.158 ± 0.224 | 0.999 ± 0.002 | 0.979 ± 0.036 |
+1. Bot labels were wrong. Every host that a bot contacted (DNS and web servers) was also labelled a bot, e.g. 14,406 "bots" in Scenario 9 where CTU-13 documents 10 infected hosts.
+2. The GNNs were trained and tested inside a single scenario, while Random Forest and XGBoost were tested on unseen scenarios, so the two groups were not comparable.
 
-On the Scenario 9 BotChase comparison (`results/botchase_comparison.csv`), GCN reaches F1 0.849 and GraphSAGE reaches F1 0.756. Random Forest and XGBoost both score below 0.07.
-
-The GNNs recover almost all bots but at low precision. Bots are extremely rare, so the classical models are highly accurate yet miss most of them.
-
-Figures are in [`results/figures/`](results/figures).
+Re-run the pipeline to regenerate `results/loso_results.csv`, `results/loso_summary.csv`, `results/botchase_comparison.csv` and `results/figures/` (the first run builds the cache and the GNN training on 12 graphs per fold is slow on a laptop). With the corrected labels each scenario has only 1 to 10 infected hosts, so per-scenario metrics are very noisy and precision/F1 will be low; report the mean and spread across folds.
 
 ## Notes on the reports
 
-The papers in this repo (`graphbot.pdf`, `graphbot (1).pdf`, `botnet_report.docx`) were written at different stages. The numbers above come from the code and CSVs in this repo.
-
-- **Model settings:** the code uses Random Forest with 200 trees (class-balanced), XGBoost with 200 estimators, and 2-layer GCN/GraphSAGE models with 64 hidden units trained for 100 epochs at learning rate 0.01. The draft paper lists different settings (300 trees, 128 hidden units, 200 epochs).
-- **Draft paper claims:** its results tables are still placeholders (`XX.XX`). It states that GNNs outperform classical models on nearly every metric, keep a low false-positive rate and maintain high precision. The CSVs support only part of this:
-  - GNNs have much higher recall and ROC AUC. GraphSAGE has the best ROC AUC (0.979) and the highest F1 (0.158).
-  - Precision is low (about 0.10) and F1 varies widely between scenarios, so the false-positive rate is not low. Random Forest and XGBoost have higher raw accuracy.
-- **Older report:** `botnet_report.docx` covers an earlier Random Forest/XGBoost-only mini-project on a 500-row sample, so its figures (F1 about 0.9) don't apply to the full LOSO evaluation.
+The papers in this repo (`graphbot.pdf`, `graphbot (1).pdf`, `botnet_report.docx`) were written at different stages and their numbers do not come from the corrected pipeline. The draft paper's results tables are still placeholders and its hyperparameters (300 trees, 128 hidden units, 200 epochs) differ from the code (200 trees, 64 hidden units, 100 epochs). `botnet_report.docx` covers an earlier Random Forest/XGBoost-only mini-project on a 500-row sample. See `PAPER_RESULTS_DRAFT.md`.

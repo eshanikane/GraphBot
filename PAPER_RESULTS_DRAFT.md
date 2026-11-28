@@ -1,5 +1,7 @@
 # Draft: results tables and reworded claims for the paper
 
+> **Out of date.** The numbers below come from the earlier run that used incorrect bot labels and a non-comparable GNN protocol (see README). Re-run `main.py` and regenerate these tables from the new CSVs before using them.
+
 All values are means over the 13 leave-one-scenario-out (LOSO) folds, taken from `results/loso_results.csv` and `results/loso_summary.csv`. Metrics are percentages (0-100) except times. Standard deviations across folds are large (see `results/loso_summary.csv`), so differences between models should be read with care.
 
 ## Table V: Overall model performance across CTU-13 scenarios

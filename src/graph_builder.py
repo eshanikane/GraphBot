@@ -1,16 +1,20 @@
 import networkx as nx
 import pandas as pd
-from src.data_loader import is_bot_flow
 
 def build_scenario_graph(df):
     """
     Builds a directed weighted NetworkX DiGraph from the flows dataframe.
     Edge weights are the sum of TotPkts for that direction.
-    Nodes are labeled with 'label' = 1 if the IP appeared in a bot flow, else 0.
+    Nodes are labeled with 'label' = 1 if the IP is an infected host (source of a
+    From-Botnet flow or destination of a To-Botnet flow), else 0.
     """
-    # 1. Identify bot IPs
-    bot_mask = df['Label'].apply(is_bot_flow)
-    bot_ips = set(df.loc[bot_mask, 'SrcAddr'].unique()) | set(df.loc[bot_mask, 'DstAddr'].unique())
+    # 1. Identify infected hosts. In CTU-13 the infected host is the SOURCE of a
+    #    "From-Botnet" flow and the DESTINATION of a "To-Botnet" flow. The other
+    #    endpoint (DNS/web/C&C servers the bot talked to) is NOT labelled as a bot.
+    lbl = df['Label'].astype(str).str.lower()
+    from_bot = lbl.str.contains('from-botnet', regex=False)
+    to_bot = lbl.str.contains('to-botnet', regex=False)
+    bot_ips = set(df.loc[from_bot, 'SrcAddr'].unique()) | set(df.loc[to_bot, 'DstAddr'].unique())
     
     # 2. Group flows to aggregate packet counts (optimizes NetworkX insertion speed)
     grouped = df.groupby(['SrcAddr', 'DstAddr', 'Dir'], as_index=False)['TotPkts'].sum()

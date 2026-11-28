@@ -8,7 +8,6 @@ import torch
 
 from src.evaluator import load_and_cache_all_scenarios, run_loso_evaluation, run_botchase_comparison
 from src.classical_models import get_random_forest_model, get_xgboost_model
-from src.gnn_models import prepare_pyg_data, train_and_evaluate_gnn
 from src.visualizer import (
     plot_communication_graph,
     plot_feature_importance,
@@ -33,7 +32,7 @@ def main():
     dataset_path = args.dataset_path
     results_dir = './results/'
     figures_dir = os.path.join(results_dir, 'figures')
-    cache_path = os.path.join(results_dir, 'feature_cache.pkl')
+    cache_path = os.path.join(results_dir, 'feature_cache_v2.pkl')
     
     os.makedirs(results_dir, exist_ok=True)
     os.makedirs(figures_dir, exist_ok=True)
@@ -73,69 +72,21 @@ def main():
     X_9_norm = scen9_data['norm']
     y_9 = scen9_data['labels']
     
-    # Get GNN test split mask for Scenario 9 to compare models on the exact same test node set
-    num_nodes_9 = G_9.number_of_nodes()
-    indices = np.arange(num_nodes_9)
-    y_9_np = y_9.values
+    # All four models are evaluated on the whole Scenario 9 graph (held out in LOSO),
+    # so predictions are taken directly from the LOSO evaluation.
+    models_order = ['Random Forest', 'XGBoost', 'GCN', 'GraphSAGE']
+    y_trues_plot = {m: vis_data[9]['preds'][m][0] for m in models_order}
+    y_probs_plot = {m: vis_data[9]['preds'][m][1] for m in models_order}
+    y_preds_plot = {m: vis_data[9]['preds'][m][2] for m in models_order}
     
-    # Consistent 80/20 train/test split on Scenario 9
-    from sklearn.model_selection import train_test_split
-    classes, counts = np.unique(y_9_np, return_counts=True)
-    if len(classes) > 1 and all(c >= 2 for c in counts):
-        train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42, stratify=y_9_np)
-    else:
-        train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42)
-        
-    test_mask_9 = np.zeros(num_nodes_9, dtype=bool)
-    test_mask_9[test_idx] = True
-    
-    # Extract prediction records for all 4 models on Scenario 9 (test split nodes)
-    y_trues_plot = {}
-    y_preds_plot = {}
-    y_probs_plot = {}
-    
-    # 5a. Retrieve GNN predictions on test mask (already trained in evaluator)
-    # GCN Scenario 9 test predictions
-    y_true_gcn, y_prob_gcn, y_pred_gcn = vis_data[9]['preds']['GCN']
-    y_trues_plot['GCN'] = y_true_gcn
-    y_probs_plot['GCN'] = y_prob_gcn
-    y_preds_plot['GCN'] = y_pred_gcn
-    
-    # GraphSAGE Scenario 9 test predictions
-    y_true_sage, y_prob_sage, y_pred_sage = vis_data[9]['preds']['GraphSAGE']
-    y_trues_plot['GraphSAGE'] = y_true_sage
-    y_probs_plot['GraphSAGE'] = y_prob_sage
-    y_preds_plot['GraphSAGE'] = y_pred_sage
-    
-    # 5b. Evaluate classical models on the SAME test mask nodes to ensure matching dimensions
-    # Fit classical models on all other scenarios (1-8, 10-13)
+    # Refit the classical models on scenarios != 9 only to read their feature importances
     train_scenarios = [s for s in cache.keys() if s != 9]
-    X_train_list = [cache[s]['norm'] for s in train_scenarios]
-    y_train_list = [cache[s]['labels'] for s in train_scenarios]
-    
-    X_train = pd.concat(X_train_list, axis=0).values
-    y_train = pd.concat(y_train_list, axis=0).values
-    
-    X_test_masked = X_9_norm.values[test_mask_9]
-    y_test_masked = y_9_np[test_mask_9]
-    
-    # Random Forest evaluation
+    X_train = pd.concat([cache[s]['norm'] for s in train_scenarios], axis=0).values
+    y_train = pd.concat([cache[s]['labels'] for s in train_scenarios], axis=0).values
     rf = get_random_forest_model()
     rf.fit(X_train, y_train)
-    rf_probs = rf.predict_proba(X_test_masked)[:, 1]
-    rf_preds = (rf_probs >= 0.5).astype(int)
-    y_trues_plot['Random Forest'] = y_test_masked
-    y_probs_plot['Random Forest'] = rf_probs
-    y_preds_plot['Random Forest'] = rf_preds
-    
-    # XGBoost evaluation
     xgb = get_xgboost_model(y_train)
     xgb.fit(X_train, y_train)
-    xgb_probs = xgb.predict_proba(X_test_masked)[:, 1]
-    xgb_preds = (xgb_probs >= 0.5).astype(int)
-    y_trues_plot['XGBoost'] = y_test_masked
-    y_probs_plot['XGBoost'] = xgb_probs
-    y_preds_plot['XGBoost'] = xgb_preds
     
     # 5c. Plot Feature Importances
     print("Generating Figure: Feature Importance Chart...")

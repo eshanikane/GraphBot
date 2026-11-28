@@ -181,3 +181,70 @@ def train_and_evaluate_gnn(model_type, data, epochs=100, lr=0.01, weight_decay=5
         embeddings = emb.cpu().numpy()
         
     return y_true_test, y_prob_test, y_pred_test, train_time_s, inference_time_ms, embeddings
+
+
+def prepare_pyg_graph(G, df_features, labels, scaler, edge_index=None):
+    """
+    Builds a PyG Data object for one whole scenario graph, scaling features with a
+    scaler that was fitted on the TRAINING scenarios only (no test leakage).
+    """
+    x = torch.tensor(scaler.transform(df_features.values), dtype=torch.float)
+    y = torch.tensor(labels.values, dtype=torch.long)
+    if edge_index is None:
+        node_to_idx = {node: idx for idx, node in enumerate(G.nodes())}
+        edges = [(node_to_idx[u], node_to_idx[v]) for u, v in G.edges()]
+        if edges:
+            edge_index = torch.tensor(np.array(edges, dtype=np.int64).T, dtype=torch.long)
+        else:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+    return Data(x=x, edge_index=edge_index, y=y)
+
+
+def train_and_evaluate_gnn_loso(model_type, train_graphs, test_graph, epochs=100, lr=0.01, weight_decay=5e-4):
+    """
+    Cross-scenario (inductive) GNN evaluation, matching the protocol used for the
+    classical models: train on the graphs of the training scenarios, then predict
+    every node of the unseen test scenario graph.
+
+    train_graphs: list of PyG Data (whole scenario graphs, with x, edge_index, y)
+    test_graph:   PyG Data for the held-out scenario
+    Returns the same tuple as train_and_evaluate_gnn (test set = all test-graph nodes).
+    """
+    max_nodes = max([g.x.shape[0] for g in train_graphs] + [test_graph.x.shape[0]])
+    device = get_device(max_nodes)
+    in_channels = test_graph.x.shape[1]
+    model = (GCN(in_channels) if model_type.lower() == 'gcn' else GraphSAGE(in_channels)).to(device)
+
+    y_all = torch.cat([g.y for g in train_graphs])
+    num_benign = int((y_all == 0).sum())
+    num_bot = int((y_all == 1).sum())
+    total = max(num_benign + num_bot, 1)
+    weights = torch.tensor([total / (2.0 * max(num_benign, 1)), total / (2.0 * max(num_bot, 1))],
+                           dtype=torch.float, device=device)
+    criterion = nn.CrossEntropyLoss(weight=weights)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+
+    model.train()
+    start_train = time.perf_counter()
+    for _ in range(epochs):
+        for g in train_graphs:
+            g = g.to(device)
+            optimizer.zero_grad()
+            loss = criterion(model(g.x, g.edge_index), g.y)
+            loss.backward()
+            optimizer.step()
+    train_time_s = time.perf_counter() - start_train
+
+    model.eval()
+    tg = test_graph.to(device)
+    with torch.no_grad():
+        start_inf = time.perf_counter()
+        out = model(tg.x, tg.edge_index)
+        if device.type != 'cpu':
+            getattr(torch, device.type).synchronize()
+        inference_time_ms = (time.perf_counter() - start_inf) * 1000.0
+        y_prob = F.softmax(out, dim=1)[:, 1].cpu().numpy()
+        y_pred = (y_prob >= 0.5).astype(int)
+        y_true = tg.y.cpu().numpy()
+        embeddings = model.get_embeddings(tg.x, tg.edge_index).cpu().numpy()
+    return y_true, y_prob, y_pred, train_time_s, inference_time_ms, embeddings
