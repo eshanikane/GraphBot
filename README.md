@@ -21,7 +21,6 @@ main.py                      # runs the full pipeline
 generate_all_comm_graphs.py  # 13-panel communication graph figure
 src/                         # data loading, graphs, features, models, evaluation, plots
 results/                     # LOSO and BotChase CSVs, figures/
-DAL_MiniProject (1).ipynb    # exploratory notebook
 *.pdf, *.docx                # reference paper, reports, slides
 ```
 
