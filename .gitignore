@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+*.pkl
+*.log
+*.tar.bz2
+.DS_Store

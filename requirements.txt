@@ -1,7 +1,11 @@
-streamlit
+torch
+torch-geometric
 pandas
 numpy
-networkx
 scikit-learn
 xgboost
-plotly
+networkx
+matplotlib
+seaborn
+scipy
+tqdm
